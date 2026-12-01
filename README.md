@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/fafnirkyu/knowledgeops-api/actions/workflows/ci.yml/badge.svg)](https://github.com/fafnirkyu/knowledgeops-api/actions/workflows/ci.yml)
 
-KnowledgeOps is a document-processing and semantic-search backend built with FastAPI, PostgreSQL, pgvector, Redis, RQ, SQLAlchemy, and Docker. It accepts text and PDF documents, processes uploads asynchronously, divides content into deterministic overlapping chunks, generates multilingual embeddings, and retrieves relevant passages with workspace-scoped cosine similarity search.
+KnowledgeOps is a local-first retrieval-augmented generation backend built with FastAPI, PostgreSQL, pgvector, Redis, RQ, SQLAlchemy, and Docker. It accepts text and PDF documents, processes uploads asynchronously, divides content into deterministic overlapping chunks, generates multilingual embeddings, retrieves relevant passages with workspace-scoped cosine similarity search, and produces evidence-backed answers with validated citations.
 
-The current implementation provides the ingestion and retrieval foundation required for retrieval-augmented generation. It includes real local embedding inference and semantic retrieval; LLM-generated answers remain planned work.
+Both retrieval and answer generation run locally by default. FastEmbed provides multilingual embeddings, while a configurable quantized Qwen model runs through llama.cpp. Outlines constrains the model to a Pydantic response schema, and application code separately validates every model-provided source identifier before returning trusted citation metadata from the database.
 
 ## Features
 
@@ -21,6 +21,11 @@ The current implementation provides the ingestion and retrieval foundation requi
 - PostgreSQL vector storage and cosine similarity search through pgvector
 - Workspace-scoped semantic search with ranked similarity scores
 - Reusable embedding-provider interface with a cached runtime implementation
+- Grounded question answering with a local Qwen2.5 3B model
+- Schema-constrained generation through Outlines and Pydantic
+- Application-validated source identifiers and trusted citation metadata
+- Fixed insufficient-context responses that do not expose model-written refusals
+- Cached answer-provider lifecycle with serialized in-process generation
 - Direct document-processing endpoint for development and testing
 - PostgreSQL persistence through SQLAlchemy 2.x
 - Versioned database migrations with Alembic
@@ -40,6 +45,11 @@ flowchart LR
     Redis --> Worker[RQ worker]
     Worker --> Services[Document-processing service]
     FastAPI --> Search[Semantic-search service]
+    FastAPI --> Answer[Grounded-answer service]
+    Answer --> Search
+    Answer --> Prompt[Grounded prompt builder]
+    Prompt --> Qwen[Local Qwen via llama.cpp and Outlines]
+    Qwen --> Validation[Schema and citation validation]
     Services --> Chunker[Deterministic text chunker]
     Services --> Embeddings[Multilingual FastEmbed provider]
     Search --> Embeddings
@@ -72,6 +82,21 @@ For PDF uploads, FastAPI extracts and validates the text, creates a `pending` do
 5. Transition the document to `ready`.
 6. On failure, roll back the active transaction, record the error, transition to `failed`, and re-raise the original exception.
 
+## Grounded answer generation
+
+The answer workflow keeps model output separate from trusted application data:
+
+1. Validate the question and requested retrieval limit.
+2. Embed the question and retrieve workspace-scoped chunks with pgvector cosine distance.
+3. Assign temporary source labels such as `S1` and `S2` to the ranked chunks.
+4. Build a prompt that treats document text as untrusted evidence and requires answers to use only the supplied sources.
+5. Generate a schema-constrained `GeneratedAnswer` with a local quantized Qwen model.
+6. Reject missing, duplicate, or unknown source labels.
+7. Replace accepted labels with trusted chunk IDs, document IDs, content, and similarity scores from the retrieval results.
+8. Return a fixed insufficient-context response with no citations when the supplied evidence cannot support an answer.
+
+Outlines constrains the shape of the generated response; it does not establish factual correctness by itself. Grounding comes from retrieval, prompt rules, citation validation, and the refusal path. The current implementation reduces unsupported generation but does not claim to eliminate hallucinations.
+
 ## API endpoints
 
 | Method | Path | Purpose |
@@ -88,6 +113,7 @@ For PDF uploads, FastAPI extracts and validates the text, creates a `pending` do
 | `GET` | `/documents/{document_id}` | Retrieve one document |
 | `POST` | `/documents/{document_id}/process` | Process and persist document chunks |
 | `POST` | `/workspaces/{workspace_id}/search` | Retrieve semantically similar chunks within a workspace |
+| `POST` | `/workspaces/{workspace_id}/answer` | Generate a grounded answer with validated citations |
 
 Interactive OpenAPI documentation is available at `http://127.0.0.1:8000/docs` while the application is running.
 
@@ -118,7 +144,7 @@ docker compose up --build -d
 
 Compose waits for PostgreSQL and Redis to become healthy, applies all Alembic migrations, starts Uvicorn on port `8000`, and runs an RQ worker for the `document-processing` queue.
 
-The first processing or search request downloads the configured FastEmbed model. The default multilingual model is approximately 250 MB and is cached for later use.
+The first processing or search request downloads the configured FastEmbed model. The default multilingual model is approximately 250 MB and is cached for later use. The first answer request also downloads and initializes the configured GGUF answer model. The default Qwen2.5 3B Q5 model is approximately 2.4 GB, so the initial request is substantially slower than later requests.
 
 Check the running services:
 
@@ -149,6 +175,7 @@ Using the interactive documentation, the asynchronous PDF workflow is:
 3. Receive `202 Accepted` with the new document in the `pending` state.
 4. Poll `GET /documents/{document_id}` until the worker changes its status to `ready` or `failed`.
 5. Search the workspace with `POST /workspaces/{workspace_id}/search` and a JSON body containing `query` and `limit`.
+6. Ask a grounded question with `POST /workspaces/{workspace_id}/answer`.
 
 The upload endpoint accepts text-based PDFs up to 10 MiB. Encrypted, malformed, scanned, and text-empty PDFs are rejected; OCR remains planned work. New documents begin in the `pending` state, and clients cannot directly set `status` or `processing_error`.
 
@@ -162,6 +189,17 @@ Example search body:
   "limit": 5
 }
 ```
+
+The answer endpoint accepts the same request shape:
+
+```json
+{
+  "query": "How do I reset my password?",
+  "limit": 5
+}
+```
+
+Its response contains the generated answer, an `insufficient_context` flag, and citations whose database metadata is supplied by the application rather than the language model.
 
 ## Local development without the API container
 
@@ -187,6 +225,8 @@ Start the development server:
 uvicorn app.main:app --reload
 ```
 
+The portable dependency configuration uses a CPU-compatible llama.cpp wheel. GPU acceleration requires a platform-specific llama.cpp build; for example, local development for this project was verified with the Vulkan wheel on an NVIDIA RTX 3070. `ANSWER_GPU_LAYERS=-1` enables full supported layer offload when the installed backend supports it.
+
 In a second terminal with the virtual environment active, start the worker:
 
 ```powershell
@@ -210,7 +250,7 @@ app/
   repositories/  Persistence operations and status transitions
   routers/       FastAPI endpoints
   schemas/       Pydantic request and response models
-  services/      Chunking, embeddings, processing, and semantic-search workflows
+  services/      Chunking, embeddings, processing, search, and grounded-answer workflows
 alembic/         Versioned PostgreSQL migrations
 tests/           Schema, model, repository, service, and API tests
 .github/         GitHub Actions CI workflow
@@ -220,7 +260,9 @@ Dockerfile       API container image
 
 ## Testing and CI
 
-The test suite uses isolated in-memory SQLite databases for fast application tests. PostgreSQL-specific integration coverage runs against PostgreSQL 17 with pgvector, applies the complete Alembic migration history, and verifies real vector ranking plus workspace isolation.
+The test suite uses isolated in-memory SQLite databases for fast application tests. Expensive embedding and answer models are replaced with deterministic providers or mocks during automated tests. PostgreSQL-specific integration coverage runs against PostgreSQL 17 with pgvector, applies the complete Alembic migration history, and verifies real vector ranking plus workspace isolation.
+
+A manual end-to-end smoke test also verified real FastEmbed retrieval, local Qwen generation, valid citations, and refusal of an unsupported question. On the development RTX 3070 system, a repeated warm answer request completed in approximately one second; this is a single hardware-specific observation rather than a formal benchmark.
 
 Every push and pull request runs the CI workflow automatically.
 
@@ -232,6 +274,10 @@ Every push and pull request runs the CI workflow automatically.
 - **Provider abstraction:** Processing and search depend on an embedding protocol rather than a specific model implementation.
 - **Multilingual local inference:** The default FastEmbed model supports Portuguese and English without requiring a paid external API.
 - **Cached model lifecycle:** FastAPI reuses one provider instance instead of loading the embedding model for every request.
+- **Constrained local generation:** A quantized Qwen model runs locally, while Outlines constrains output to the `GeneratedAnswer` schema.
+- **Trusted citation mapping:** The model emits temporary source labels only; UUIDs, content, and scores always come from retrieved application data.
+- **Application-controlled refusal:** Unsupported questions return a fixed response with no citations instead of arbitrary model-written refusal text.
+- **Serialized local inference:** One cached answer model is protected by an in-process lock to avoid concurrent access to shared generation state on resource-constrained hardware.
 - **Workspace-scoped retrieval:** Vector queries filter by workspace before ranking results, preventing cross-workspace leakage.
 - **Layered responsibilities:** Routers handle HTTP, services coordinate workflows, and repositories own persistence.
 - **Serializable background jobs:** Redis receives only document UUIDs; workers create their own database sessions and load current state from PostgreSQL.
@@ -243,8 +289,10 @@ Every push and pull request runs the CI workflow automatically.
 
 - OCR for scanned PDFs and additional file formats
 - URL ingestion
-- Retrieval responses with document metadata and citations
-- RAG answer generation, grounding, and evaluation
+- Word- or sentence-aware chunk boundaries
+- Retrieval score thresholds and reranking
+- Grounded-answer evaluation datasets and citation-precision metrics
+- Dedicated inference service for multi-process or multi-host deployments
 - Authentication and workspace ownership
 - Observability, structured logging, and processing metrics
 - Cloud deployment
