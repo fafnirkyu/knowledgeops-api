@@ -1,0 +1,105 @@
+{
+  "documents": [
+    {
+      "source_id": "password_reset",
+      "title": "Password Reset",
+      "content": "To reset your account password, open the sign-in page, select Forgot password, enter your account email, and follow the reset link sent by email. The link expires after 30 minutes."
+    },
+    {
+      "source_id": "account_security",
+      "title": "Account Security",
+      "content": "Multi-factor authentication adds a second verification step. Enable MFA in Security Settings and register an authenticator app. Save recovery codes in a secure location."
+    },
+    {
+      "source_id": "vacation_policy",
+      "title": "Vacation Policy",
+      "content": "Employees receive 20 paid vacation days per year. Vacation requests must be submitted to the manager at least two weeks in advance."
+    },
+    {
+      "source_id": "cake_recipe",
+      "title": "Chocolate Cake Recipe",
+      "content": "To bake a chocolate cake, mix flour, cocoa powder, sugar, eggs, and milk. Bake at 180 degrees Celsius for 35 minutes."
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "password_reset_en",
+      "language": "en",
+      "query": "How can I reset my password?",
+      "expected_source_ids": [
+        "password_reset"
+      ],
+      "expected_evidence": [
+        "select Forgot password",
+        "reset link sent by email"
+      ],
+      "answerable": true,
+      "reference_answer": "Select Forgot password on the sign-in page and follow the reset link sent to your email."
+    },
+    {
+      "case_id": "password_reset_pt",
+      "language": "pt",
+      "query": "Como posso redefinir a senha da minha conta?",
+      "expected_source_ids": [
+        "password_reset"
+      ],
+      "expected_evidence": [
+        "select Forgot password",
+        "reset link sent by email"
+      ],
+      "answerable": true,
+      "reference_answer": "Selecione a opção de recuperação de senha e siga o link enviado por email."
+    },
+    {
+      "case_id": "enable_mfa_en",
+      "language": "en",
+      "query": "How do I enable multi-factor authentication?",
+      "expected_source_ids": [
+        "account_security"
+      ],
+      "expected_evidence": [
+        "Enable MFA in Security Settings",
+        "register an authenticator app"
+      ],
+      "answerable": true,
+      "reference_answer": "Enable MFA in Security Settings and register an authenticator application."
+    },
+    {
+      "case_id": "vacation_days_en",
+      "language": "en",
+      "query": "How many paid vacation days do employees receive?",
+      "expected_source_ids": [
+        "vacation_policy"
+      ],
+      "expected_evidence": [
+        "20 paid vacation days per year"
+      ],
+      "answerable": true,
+      "reference_answer": "Employees receive 20 paid vacation days per year."
+    },
+    {
+      "case_id": "account_recovery_and_security_en",
+      "language": "en",
+      "query": "How can I regain access to my account and make it more secure?",
+      "expected_source_ids": [
+        "password_reset",
+        "account_security"
+      ],
+      "expected_evidence": [
+        "reset link sent by email",
+        "Enable MFA in Security Settings"
+      ],
+      "answerable": true,
+      "reference_answer": "Reset the password using the emailed link, then enable MFA in Security Settings."
+    },
+    {
+      "case_id": "australia_capital_pt",
+      "language": "pt",
+      "query": "Qual é a capital da Austrália?",
+      "expected_source_ids": [],
+      "expected_evidence": [],
+      "answerable": false,
+      "reference_answer": null
+    }
+  ]
+}
