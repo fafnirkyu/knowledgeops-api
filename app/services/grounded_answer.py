@@ -19,6 +19,7 @@ INSUFFICIENT_CONTEXT_MESSAGE = (
     "The provided documents do not contain enough "
     "information to answer this question."
 )
+MINIMUM_ANSWER_SOURCE_SCORE = 0.30
 
 
 class InvalidGeneratedAnswer(ValueError):
@@ -43,7 +44,11 @@ def answer_workspace(
         search_request,
         embedding_provider,
     )
-
+    sources = [
+    source
+    for source in sources
+    if source.score >= MINIMUM_ANSWER_SOURCE_SCORE
+    ]
     if not sources:
         return AnswerResponse(
             answer=INSUFFICIENT_CONTEXT_MESSAGE,

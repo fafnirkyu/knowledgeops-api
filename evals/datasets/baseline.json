@@ -100,6 +100,24 @@
       "expected_evidence": [],
       "answerable": false,
       "reference_answer": null
+    },
+    {
+      "case_id": "currency_exchange_en",
+      "language": "en",
+      "query": "What is the current exchange rate between the euro and the dollar?",
+      "expected_source_ids": [],
+      "expected_evidence": [],
+      "answerable": false,
+      "reference_answer": null
+    },
+    {
+      "case_id": "weather_forecast_pt",
+      "language": "pt",
+      "query": "Qual é a previsão do tempo para amanhã?",
+      "expected_source_ids": [],
+      "expected_evidence": [],
+      "answerable": false,
+      "reference_answer": null
     }
   ]
 }

@@ -1,0 +1,140 @@
+{
+  "cases": [
+    {
+      "case_id": "password_reset_en",
+      "answerable": true,
+      "retrieved_source_ids": [
+        "password_reset",
+        "account_security"
+      ],
+      "scores": [
+        0.6130053550556555,
+        0.2631414474542937
+      ],
+      "hit": 1.0,
+      "precision": 0.5,
+      "recall": 1.0,
+      "reciprocal_rank_score": 1.0
+    },
+    {
+      "case_id": "password_reset_pt",
+      "answerable": true,
+      "retrieved_source_ids": [
+        "password_reset",
+        "account_security"
+      ],
+      "scores": [
+        0.5959561446519546,
+        0.2889866861560437
+      ],
+      "hit": 1.0,
+      "precision": 0.5,
+      "recall": 1.0,
+      "reciprocal_rank_score": 1.0
+    },
+    {
+      "case_id": "enable_mfa_en",
+      "answerable": true,
+      "retrieved_source_ids": [
+        "account_security",
+        "password_reset"
+      ],
+      "scores": [
+        0.6817008190163939,
+        0.16950927730226084
+      ],
+      "hit": 1.0,
+      "precision": 0.5,
+      "recall": 1.0,
+      "reciprocal_rank_score": 1.0
+    },
+    {
+      "case_id": "vacation_days_en",
+      "answerable": true,
+      "retrieved_source_ids": [
+        "vacation_policy",
+        "password_reset"
+      ],
+      "scores": [
+        0.8197417454371819,
+        0.08752320713200523
+      ],
+      "hit": 1.0,
+      "precision": 0.5,
+      "recall": 1.0,
+      "reciprocal_rank_score": 1.0
+    },
+    {
+      "case_id": "account_recovery_and_security_en",
+      "answerable": true,
+      "retrieved_source_ids": [
+        "password_reset",
+        "account_security"
+      ],
+      "scores": [
+        0.47221228330740783,
+        0.3939263944970868
+      ],
+      "hit": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "reciprocal_rank_score": 1.0
+    },
+    {
+      "case_id": "australia_capital_pt",
+      "answerable": false,
+      "retrieved_source_ids": [
+        "cake_recipe",
+        "vacation_policy"
+      ],
+      "scores": [
+        0.11895214315600444,
+        0.09319376627261611
+      ],
+      "hit": 0.0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "reciprocal_rank_score": 0.0
+    },
+    {
+      "case_id": "currency_exchange_en",
+      "answerable": false,
+      "retrieved_source_ids": [
+        "password_reset",
+        "vacation_policy"
+      ],
+      "scores": [
+        0.05658492566829787,
+        0.016277952411085317
+      ],
+      "hit": 0.0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "reciprocal_rank_score": 0.0
+    },
+    {
+      "case_id": "weather_forecast_pt",
+      "answerable": false,
+      "retrieved_source_ids": [
+        "vacation_policy",
+        "cake_recipe"
+      ],
+      "scores": [
+        0.1408005062421005,
+        0.11752868848427345
+      ],
+      "hit": 0.0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "reciprocal_rank_score": 0.0
+    }
+  ],
+  "summary": {
+    "total_cases": 8,
+    "answerable_cases": 5,
+    "mean_hit": 1.0,
+    "mean_precision": 0.6,
+    "mean_recall": 1.0,
+    "mean_reciprocal_rank": 1.0
+  }
+}
