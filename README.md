@@ -25,6 +25,7 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Schema-constrained generation through Outlines and Pydantic
 - Application-validated source identifiers and trusted citation metadata
 - Fixed insufficient-context responses that do not expose model-written refusals
+- Baseline-derived minimum evidence score before grounded generation
 - Cached answer-provider lifecycle with serialized in-process generation
 - Direct document-processing endpoint for development and testing
 - PostgreSQL persistence through SQLAlchemy 2.x
@@ -33,6 +34,8 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Dockerized FastAPI, worker, Redis, and PostgreSQL development environment
 - Automatic migrations during container startup
 - Tests across schemas, models, repositories, services, and APIs
+- Bilingual retrieval evaluation dataset with transparent ranking metrics
+- RAGAS cross-checks for ID-based precision and recall
 - GitHub Actions CI with PostgreSQL migration verification
 
 ## Architecture
@@ -253,6 +256,7 @@ app/
   services/      Chunking, embeddings, processing, search, and grounded-answer workflows
 alembic/         Versioned PostgreSQL migrations
 tests/           Schema, model, repository, service, and API tests
+evals/           Bilingual datasets, retrieval metrics, and baseline runner
 .github/         GitHub Actions CI workflow
 compose.yaml     Local API, worker, Redis, and PostgreSQL orchestration
 Dockerfile       API container image
@@ -266,6 +270,37 @@ A manual end-to-end smoke test also verified real FastEmbed retrieval, local Qwe
 
 Every push and pull request runs the CI workflow automatically.
 
+### Retrieval evaluation
+
+The optional evaluation dependencies are kept separate from the production runtime. Install them with:
+
+```powershell
+python -m pip install -r requirements-eval.txt
+```
+
+The baseline dataset contains English and Portuguese questions, stable logical source IDs, expected evidence, reference answers, and an unsupported question. The custom metrics report Hit@k, Precision@k, Recall@k, and reciprocal rank. A focused test cross-checks ID-based precision and recall against RAGAS 0.4.4; those RAGAS metrics currently use its legacy API because the collections API has no direct ID-based equivalent.
+
+Start PostgreSQL, apply migrations, and run the real retrieval pipeline with:
+
+```powershell
+docker compose up -d db
+alembic upgrade head
+python -m evals.run_retrieval
+```
+
+The runner creates a temporary workspace, processes the dataset with the configured FastEmbed provider, executes every query through the production semantic-search service, prints per-case scores and aggregate JSON metrics, and deletes the temporary workspace afterward. Aggregate relevance metrics include only answerable cases; unsupported cases retain their ranked similarity scores for later threshold analysis.
+
+The versioned top-two baseline contains five answerable cases and three unsupported cases across English and Portuguese. Its current results are:
+
+| Metric | Result |
+| --- | ---: |
+| Hit@2 | 1.00 |
+| Precision@2 | 0.60 |
+| Recall@2 | 1.00 |
+| Mean reciprocal rank | 1.00 |
+
+Every answerable query ranked an expected source first, and the multi-source query returned both expected documents in its top two. The lowest top score among answerable cases was approximately `0.472`, while the highest top score among unsupported cases was approximately `0.141`. Based on that measured separation, grounded-answer generation provisionally requires a source score of at least `0.30`. Raw semantic-search results remain available for inspection; only weak evidence entering answer generation is filtered. This threshold is dataset-specific and should be reassessed as evaluation coverage grows.
+
 ## Design decisions
 
 - **Explicit lifecycle transitions:** Invalid document states are rejected instead of silently overwritten.
@@ -277,6 +312,7 @@ Every push and pull request runs the CI workflow automatically.
 - **Constrained local generation:** A quantized Qwen model runs locally, while Outlines constrains output to the `GeneratedAnswer` schema.
 - **Trusted citation mapping:** The model emits temporary source labels only; UUIDs, content, and scores always come from retrieved application data.
 - **Application-controlled refusal:** Unsupported questions return a fixed response with no citations instead of arbitrary model-written refusal text.
+- **Evidence threshold before generation:** A provisional score floor derived from the bilingual baseline prevents weak retrieved passages from reaching the answer model while preserving raw search diagnostics.
 - **Serialized local inference:** One cached answer model is protected by an in-process lock to avoid concurrent access to shared generation state on resource-constrained hardware.
 - **Workspace-scoped retrieval:** Vector queries filter by workspace before ranking results, preventing cross-workspace leakage.
 - **Layered responsibilities:** Routers handle HTTP, services coordinate workflows, and repositories own persistence.
@@ -291,7 +327,7 @@ Every push and pull request runs the CI workflow automatically.
 - URL ingestion
 - Word- or sentence-aware chunk boundaries
 - Retrieval score thresholds and reranking
-- Grounded-answer evaluation datasets and citation-precision metrics
+- Grounded-answer faithfulness, answer-quality, and citation-precision evaluation
 - Dedicated inference service for multi-process or multi-host deployments
 - Authentication and workspace ownership
 - Observability, structured logging, and processing metrics

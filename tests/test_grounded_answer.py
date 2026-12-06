@@ -140,7 +140,7 @@ def test_answer_workspace_uses_fixed_refusal(
             content="This passage does not answer the question.",
             start_offset=0,
             end_offset=42,
-            score=0.20,
+            score=0.80,
         )
     ]
 
@@ -233,3 +233,47 @@ def test_answer_workspace_rejects_invalid_citations(
             Mock(spec=EmbeddingProvider),
             answer_provider,
         )
+
+
+def test_answer_workspace_skips_model_for_weak_sources(
+    monkeypatch,
+):
+    content = "Unrelated passage."
+
+    sources = [
+        SearchResult(
+            chunk_id=uuid.uuid4(),
+            document_id=uuid.uuid4(),
+            chunk_index=0,
+            content=content,
+            start_offset=0,
+            end_offset=len(content),
+            score=0.20,
+        )
+    ]
+
+    monkeypatch.setattr(
+        grounded_answer,
+        "search_workspace",
+        Mock(return_value=sources),
+    )
+
+    answer_provider = Mock(spec=AnswerProvider)
+
+    response = grounded_answer.answer_workspace(
+        Mock(spec=Session),
+        uuid.uuid4(),
+        AnswerRequest(
+            query="What is the capital of Australia?",
+        ),
+        Mock(spec=EmbeddingProvider),
+        answer_provider,
+    )
+
+    assert response.answer == (
+        grounded_answer.INSUFFICIENT_CONTEXT_MESSAGE
+    )
+    assert response.citations == []
+    assert response.insufficient_context is True
+
+    answer_provider.generate.assert_not_called()
