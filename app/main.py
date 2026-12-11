@@ -1,8 +1,14 @@
 from fastapi import FastAPI
 
+from app.core.logging import configure_logging
+from app.middleware.request_logging import request_logging_middleware
 from app.routers import answers, documents, health, search, workspaces
 
+configure_logging()
+
 app = FastAPI()
+
+app.middleware("http")(request_logging_middleware)
 
 app.include_router(health.router)
 app.include_router(workspaces.router)

@@ -1,3 +1,4 @@
+import structlog
 from sqlalchemy.orm import Session
 
 from app.models.document import Document, DocumentStatus
@@ -8,6 +9,9 @@ from app.services.embedding_provider import EmbeddingProvider
 from app.services.text_chunker import chunk_text
 
 
+logger = structlog.get_logger(__name__)
+
+
 def process_document(
     session: Session,
     document: Document,
@@ -16,6 +20,12 @@ def process_document(
     chunk_size: int = 1000,
     overlap: int = 200,
 ) -> Document:
+    logger.info(
+        "document_processing_started",
+        document_id=str(document.id),
+        workspace_id=str(document.workspace_id),
+    )
+
     transition_document_status(
         session,
         document,
@@ -56,10 +66,24 @@ def process_document(
             processing_error=error_message,
         )
 
+        logger.exception(
+            "document_processing_failed",
+            document_id=str(document.id),
+            error_type=type(error).__name__,
+        )
+
         raise
 
-    return transition_document_status(
+    processed_document = transition_document_status(
         session,
         document,
         DocumentStatus.READY,
     )
+
+    logger.info(
+        "document_processing_completed",
+        document_id=str(document.id),
+        chunk_count=len(chunks),
+    )
+
+    return processed_document

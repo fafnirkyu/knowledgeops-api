@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 from sqlalchemy.orm import Session
 
@@ -7,6 +9,7 @@ from app.repositories.document import create_document
 from app.repositories.workspace import create_workspace
 from app.schemas.document import DocumentCreate
 from app.schemas.workspace import WorkspaceCreate
+from app.services import document_processor
 from app.services.document_processor import process_document
 from app.services.embedding_provider import EmbeddingProvider
 
@@ -14,7 +17,16 @@ from app.services.embedding_provider import EmbeddingProvider
 def test_process_document_completes_successfully(
     db_session: Session,
     embedding_provider: EmbeddingProvider,
+    monkeypatch,
 ):
+    logger = Mock()
+
+    monkeypatch.setattr(
+        document_processor,
+        "logger",
+        logger,
+    )
+
     workspace = create_workspace(
         db_session,
         WorkspaceCreate(
@@ -71,6 +83,14 @@ def test_process_document_completes_successfully(
         4,
         4,
     ]
+
+    logger.info.assert_any_call(
+        "document_processing_completed",
+        document_id=str(document.id),
+        chunk_count=3,
+    )
+
+    logger.exception.assert_not_called()
 
 
 def test_process_document_records_failure(
