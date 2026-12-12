@@ -1,3 +1,4 @@
+import structlog
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -21,6 +22,7 @@ INSUFFICIENT_CONTEXT_MESSAGE = (
 )
 MINIMUM_ANSWER_SOURCE_SCORE = 0.30
 
+logger = structlog.get_logger(__name__)
 
 class InvalidGeneratedAnswer(ValueError):
     pass
@@ -44,17 +46,27 @@ def answer_workspace(
         search_request,
         embedding_provider,
     )
+    retrieved_count = len(sources)
+    best_score = max((source.score for source in sources), default=None)
     sources = [
     source
     for source in sources
     if source.score >= MINIMUM_ANSWER_SOURCE_SCORE
     ]
     if not sources:
+        logger.info(
+            "answer_insufficient_evidence",
+            workspace_id=str(workspace_id),
+            retrieved_count=retrieved_count,
+            best_score=best_score,
+            minimum_score=MINIMUM_ANSWER_SOURCE_SCORE,
+        )
         return AnswerResponse(
             answer=INSUFFICIENT_CONTEXT_MESSAGE,
             citations=[],
             insufficient_context=True,
         )
+
 
     prompt = build_grounded_answer_prompt(
         answer_request.query,

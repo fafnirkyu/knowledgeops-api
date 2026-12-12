@@ -96,7 +96,15 @@ def test_process_document_completes_successfully(
 def test_process_document_records_failure(
     db_session: Session,
     embedding_provider: EmbeddingProvider,
+    monkeypatch,
 ):
+    logger = Mock()
+
+    monkeypatch.setattr(
+        document_processor,
+        "logger",
+        logger,
+    )
     workspace = create_workspace(
         db_session,
         WorkspaceCreate(
@@ -132,6 +140,12 @@ def test_process_document_records_failure(
     assert document.status is DocumentStatus.FAILED
     assert document.processing_error == expected_error
     assert document.chunks == []
+
+    logger.exception.assert_called_once_with(
+        "document_processing_failed",
+        document_id=str(document.id),
+        error_type="ValueError",
+    )
 
 
 def test_retrying_failed_document(
