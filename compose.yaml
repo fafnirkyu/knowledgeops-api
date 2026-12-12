@@ -66,10 +66,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command:
-      - sh
-      - -c
-      - exec rq worker "$${REDIS_QUEUE_NAME}" --url "$${REDIS_URL}"
+    command: ["python", "-m", "app.jobs.worker"]
 
 volumes:
   postgres_data:

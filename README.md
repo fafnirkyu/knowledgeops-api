@@ -33,6 +33,7 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Typed environment configuration with Pydantic Settings
 - Dockerized FastAPI, worker, Redis, and PostgreSQL development environment
 - Automatic migrations during container startup
+- Structured JSON logs for HTTP requests, PDF jobs, and grounded-answer evidence decisions
 - Tests across schemas, models, repositories, services, and APIs
 - Bilingual retrieval evaluation dataset with transparent ranking metrics
 - RAGAS cross-checks for ID-based precision and recall
@@ -147,6 +148,8 @@ docker compose up --build -d
 
 Compose waits for PostgreSQL and Redis to become healthy, applies all Alembic migrations, starts Uvicorn on port `8000`, and runs an RQ worker for the `document-processing` queue.
 
+Both images use the shared Dockerfile, which includes C and C++ build tools so pip can compile `llama-cpp-python` when a compatible wheel is unavailable. A fresh build may take a few minutes.
+
 The first processing or search request downloads the configured FastEmbed model. The default multilingual model is approximately 250 MB and is cached for later use. The first answer request also downloads and initializes the configured GGUF answer model. The default Qwen2.5 3B Q5 model is approximately 2.4 GB, so the initial request is substantially slower than later requests.
 
 Check the running services:
@@ -204,6 +207,20 @@ The answer endpoint accepts the same request shape:
 
 Its response contains the generated answer, an `insufficient_context` flag, and citations whose database metadata is supplied by the application rather than the language model.
 
+## Observability
+
+The Docker API and worker emit structured JSON logs using structlog. View recent records with:
+
+```bash
+docker compose logs --tail 50 api worker
+```
+
+HTTP request logs include `request_id`, `method`, `path`, `status_code`, and `duration_ms`. The middleware preserves a supplied `X-Request-ID` or generates a UUID and includes it in the response header when the request returns a response through the middleware. Use that ID to find the corresponding API log entry. An asynchronous upload's HTTP duration covers the upload and queue submission. The worker processes the job separately.
+
+To smoke-test worker logging, upload a small text-based PDF through Swagger or Postman. The upload returns `202 Accepted` with a document ID. Send a fresh `GET /documents/{document_id}` until its status is `ready` or `failed`. In the worker logs, look for `document_processing_started` and `document_processing_completed` with the same `document_id`, then check the completion event's `chunk_count`. A processing failure produces a `document_processing_failed` event.
+
+When retrieval returns no qualifying evidence, `answer_insufficient_evidence` records the workspace ID, number of retrieved results, best similarity score (or `null` for an empty result), and minimum score. The answer endpoint returns its insufficient-context response before invoking the model.
+
 ## Local development without the API container
 
 Create and activate a Python 3.10 virtual environment, then install dependencies:
@@ -246,9 +263,10 @@ python -m pytest -q
 
 ```text
 app/
-  core/          Environment configuration
+  core/          Environment and logging configuration
   db/            SQLAlchemy engine, session, and dependencies
-  jobs/          Redis queue configuration and background jobs
+  jobs/          Redis queue, worker startup, and background jobs
+  middleware/    HTTP request logging and request IDs
   models/        ORM models and relationships
   repositories/  Persistence operations and status transitions
   routers/       FastAPI endpoints
@@ -259,7 +277,7 @@ tests/           Schema, model, repository, service, and API tests
 evals/           Bilingual datasets, retrieval metrics, and baseline runner
 .github/         GitHub Actions CI workflow
 compose.yaml     Local API, worker, Redis, and PostgreSQL orchestration
-Dockerfile       API container image
+Dockerfile       Shared API and worker container build
 ```
 
 ## Testing and CI
@@ -330,5 +348,5 @@ Every answerable query ranked an expected source first, and the multi-source que
 - Grounded-answer faithfulness, answer-quality, and citation-precision evaluation
 - Dedicated inference service for multi-process or multi-host deployments
 - Authentication and workspace ownership
-- Observability, structured logging, and processing metrics
+- Processing metrics and dashboards
 - Cloud deployment

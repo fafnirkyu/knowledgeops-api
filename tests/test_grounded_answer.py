@@ -260,9 +260,14 @@ def test_answer_workspace_skips_model_for_weak_sources(
 
     answer_provider = Mock(spec=AnswerProvider)
 
+    logger = Mock()
+    monkeypatch.setattr(grounded_answer, "logger", logger)
+
+    workspace_id = uuid.uuid4()
+
     response = grounded_answer.answer_workspace(
         Mock(spec=Session),
-        uuid.uuid4(),
+        workspace_id,
         AnswerRequest(
             query="What is the capital of Australia?",
         ),
@@ -277,3 +282,11 @@ def test_answer_workspace_skips_model_for_weak_sources(
     assert response.insufficient_context is True
 
     answer_provider.generate.assert_not_called()
+
+    logger.info.assert_any_call(
+        "answer_insufficient_evidence",
+        workspace_id=str(workspace_id),
+        retrieved_count=1,
+        best_score=0.20,
+        minimum_score=grounded_answer.MINIMUM_ANSWER_SOURCE_SCORE,
+    )
