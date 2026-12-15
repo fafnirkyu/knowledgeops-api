@@ -1,0 +1,134 @@
+{
+  "info": {
+    "_postman_id": "f21c1ccb-2fa7-4f75-9d30-c9413f7fd579",
+    "name": "KnowledgeOps API Smoke Test",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "49125482"
+  },
+  "item": [
+    {
+      "name": "List Workspaces",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/workspaces",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "workspaces"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Upload PDF",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"PDF upload accepted\", function () {",
+              "    pm.response.to.have.status(202);",
+              "",
+              "    const documentId = pm.response.json().id;",
+              "    pm.expect(documentId).to.be.a(\"string\").and.not.be.empty;",
+              "    pm.collectionVariables.set(\"document_id\", documentId);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": []
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/workspaces/{{workspace_id}}/documents/upload",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "workspaces",
+            "{{workspace_id}}",
+            "documents",
+            "upload"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Check Document Status",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/documents/{{document_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "documents",
+            "{{document_id}}"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Ask Grounded Question",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "{\r\n  \"query\": \"How long does a Pine Harbor password reset link last?\",\r\n  \"limit\": 3\r\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/workspaces/{{workspace_id}}/answer",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "workspaces",
+            "{{workspace_id}}",
+            "answer"
+          ]
+        }
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "workspace_id",
+      "value": ""
+    },
+    {
+      "key": "document_id",
+      "value": ""
+    }
+  ]
+}
