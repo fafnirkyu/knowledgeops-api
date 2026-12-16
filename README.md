@@ -32,6 +32,7 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Versioned database migrations with Alembic
 - Typed environment configuration with Pydantic Settings
 - Dockerized FastAPI, worker, Redis, and PostgreSQL development environment
+- Streamlit demo for PDF uploads, processing status, and cited answers
 - Automatic migrations during container startup
 - Structured JSON logs for HTTP requests, PDF jobs, and grounded-answer evidence decisions
 - Tests across schemas, models, repositories, services, and APIs
@@ -140,15 +141,15 @@ On macOS or Linux:
 cp .env.example .env
 ```
 
-Build and start the API, worker, Redis, and PostgreSQL:
+Build and start Streamlit, the API, the worker, Redis, and PostgreSQL:
 
 ```bash
 docker compose up --build -d
 ```
 
-Compose waits for PostgreSQL and Redis to become healthy, applies all Alembic migrations, starts Uvicorn on port `8000`, and runs an RQ worker for the `document-processing` queue.
+Compose waits for PostgreSQL and Redis to become healthy, applies all Alembic migrations, starts FastAPI on port `8000`, and runs an RQ worker for the `document-processing` queue. Open [Streamlit](http://127.0.0.1:8501) for the browser demo. The UI calls FastAPI at `http://api:8000` on the Compose network.
 
-Both images use the shared Dockerfile, which includes C and C++ build tools so pip can compile `llama-cpp-python` when a compatible wheel is unavailable. A fresh build may take a few minutes.
+The API and worker use the shared Dockerfile, which includes C and C++ build tools so pip can compile `llama-cpp-python` when a compatible wheel is unavailable. The UI builds from its own Dockerfile. Building from source can take several minutes.
 
 The first processing or search request downloads the configured FastEmbed model. The default multilingual model is approximately 250 MB and is cached for later use. The first answer request also downloads and initializes the configured GGUF answer model. The default Qwen2.5 3B Q5 model is approximately 2.4 GB, so the initial request is substantially slower than later requests.
 
@@ -173,6 +174,19 @@ docker compose down
 To also remove the local PostgreSQL and Redis volumes, use `docker compose down -v`.
 
 ## Example workflow
+
+### Streamlit demo
+
+1. Start the [Docker stack](#quick-start-with-docker). On a fresh database, create a workspace using `POST /workspaces` in [Swagger](http://127.0.0.1:8000/docs). Use `{"name": "Pine Harbor Demo"}` as the request body.
+2. Open [Streamlit](http://127.0.0.1:8501), select the workspace, and upload the [Pine Harbor sample PDF](examples/pine-harbor-support-guide.pdf).
+3. Click **Check status** until the page shows **Document ready**.
+4. Ask **How long does a Pine Harbor password reset link last?** Expect **30 minutes**. Open the cited source to see the supporting passage. The first answer can take several minutes on CPU while the model downloads and initializes.
+
+### Postman demo
+
+Import the [KnowledgeOps API Smoke Test collection](examples/KnowledgeOps%20API%20Smoke%20Test.postman_collection.json). It defaults to `http://127.0.0.1:8000`. Run **List Workspaces** and set the collection's `workspace_id` to the workspace you want to use. In **Upload PDF**, select the bundled sample for the `file` form-data field and send the request. After `202 Accepted`, the script saves `document_id` for **Check Document Status**. Once the document reaches `ready`, send **Ask Grounded Question** and check the answer and citation.
+
+### API workflow
 
 Using the interactive documentation, the asynchronous PDF workflow is:
 
@@ -275,8 +289,10 @@ app/
 alembic/         Versioned PostgreSQL migrations
 tests/           Schema, model, repository, service, and API tests
 evals/           Bilingual datasets, retrieval metrics, and baseline runner
+examples/        Postman smoke-test collection and sample PDF
+ui/              Streamlit demo and its container build
 .github/         GitHub Actions CI workflow
-compose.yaml     Local API, worker, Redis, and PostgreSQL orchestration
+compose.yaml     Local UI, API, worker, Redis, and PostgreSQL orchestration
 Dockerfile       Shared API and worker container build
 ```
 
