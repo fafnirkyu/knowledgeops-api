@@ -233,7 +233,7 @@ def test_answer_workspace_rejects_invalid_citations(
             Mock(spec=EmbeddingProvider),
             answer_provider,
         )
-
+    assert answer_provider.generate.call_count == 2
 
 def test_answer_workspace_skips_model_for_weak_sources(
     monkeypatch,
@@ -290,3 +290,50 @@ def test_answer_workspace_skips_model_for_weak_sources(
         best_score=0.20,
         minimum_score=grounded_answer.MINIMUM_ANSWER_SOURCE_SCORE,
     )
+
+
+def test_answer_workspace_retries_invalid_citation(monkeypatch):
+    content = "The password reset link expires after 30 minutes."
+    source = SearchResult(
+        chunk_id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        chunk_index=0,
+        content=content,
+        start_offset=0,
+        end_offset=len(content),
+        score=0.80,
+    )
+    search_workspace = Mock(return_value=[source])
+    monkeypatch.setattr(grounded_answer, "search_workspace", search_workspace)
+
+    answer_provider = Mock(spec=AnswerProvider)
+    answer_provider.generate.side_effect = [
+        GeneratedAnswer(
+            answer="The link expires after 30 minutes.",
+            citation_ids=["S99"],
+            insufficient_context=False,
+        ),
+        GeneratedAnswer(
+            answer="The link expires after 30 minutes.",
+            citation_ids=["S1"],
+            insufficient_context=False,
+        ),
+    ]
+
+    response = grounded_answer.answer_workspace(
+        Mock(spec=Session),
+        uuid.uuid4(),
+        AnswerRequest(query="How long does the reset link last?"),
+        Mock(spec=EmbeddingProvider),
+        answer_provider,
+    )
+
+    assert response.answer == "The link expires after 30 minutes."
+    assert [citation.source_id for citation in response.citations] == ["S1"]
+    assert response.citations[0].document_id == source.document_id
+    assert answer_provider.generate.call_count == 2
+    search_workspace.assert_called_once()
+    first_call, retry_call = answer_provider.generate.call_args_list
+
+    assert "The previous answer used invalid citations." not in first_call.args[0]
+    assert "Use only these source IDs: S1." in retry_call.args[0]

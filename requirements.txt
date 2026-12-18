@@ -16,3 +16,4 @@ rq
 outlines[llamacpp]==1.2.13
 llama-cpp-python==0.3.37
 structlog==26.1.0
+langgraph==1.2.0

@@ -1,17 +1,16 @@
-import structlog
 from uuid import UUID
 
+import structlog
 from sqlalchemy.orm import Session
+from dataclasses import dataclass
+from typing import Literal
 
-from app.schemas.answer import (
-    AnswerCitation,
-    AnswerRequest,
-    AnswerResponse,
-)
-from app.schemas.search import SearchRequest
-from app.services.answer_prompt import (
-    build_grounded_answer_prompt,
-)
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from typing_extensions import NotRequired, TypedDict
+from app.schemas.answer import AnswerCitation, AnswerRequest, AnswerResponse
+from app.schemas.search import SearchRequest, SearchResult
+from app.services.answer_prompt import build_grounded_answer_prompt
 from app.services.answer_provider import AnswerProvider
 from app.services.embedding_provider import EmbeddingProvider
 from app.services.semantic_search import search_workspace
@@ -24,8 +23,60 @@ MINIMUM_ANSWER_SOURCE_SCORE = 0.30
 
 logger = structlog.get_logger(__name__)
 
+
 class InvalidGeneratedAnswer(ValueError):
     pass
+
+class AnswerState(TypedDict):
+    request: AnswerRequest
+    sources: NotRequired[list[SearchResult]]
+    response: NotRequired[AnswerResponse]
+    retry_citations: NotRequired[bool]
+
+
+@dataclass(frozen=True)
+class AnswerContext:
+    session: Session
+    workspace_id: UUID
+    embedding_provider: EmbeddingProvider
+    answer_provider: AnswerProvider
+
+
+def _retrieve_answer_sources(
+    session: Session,
+    workspace_id: UUID,
+    answer_request: AnswerRequest,
+    embedding_provider: EmbeddingProvider,
+) -> list[SearchResult]:
+    search_request = SearchRequest(
+        query=answer_request.query,
+        limit=answer_request.limit,
+    )
+    retrieved_sources = search_workspace(
+        session,
+        workspace_id,
+        search_request,
+        embedding_provider,
+    )
+    qualifying_sources = [
+        source
+        for source in retrieved_sources
+        if source.score >= MINIMUM_ANSWER_SOURCE_SCORE
+    ]
+
+    if not qualifying_sources:
+        logger.info(
+            "answer_insufficient_evidence",
+            workspace_id=str(workspace_id),
+            retrieved_count=len(retrieved_sources),
+            best_score=max(
+                (source.score for source in retrieved_sources),
+                default=None,
+            ),
+            minimum_score=MINIMUM_ANSWER_SOURCE_SCORE,
+        )
+
+    return qualifying_sources
 
 
 def answer_workspace(
@@ -35,47 +86,38 @@ def answer_workspace(
     embedding_provider: EmbeddingProvider,
     answer_provider: AnswerProvider,
 ) -> AnswerResponse:
-    search_request = SearchRequest(
-        query=answer_request.query,
-        limit=answer_request.limit,
+    result = _answer_graph.invoke(
+        {"request": answer_request},
+        context=AnswerContext(
+            session=session,
+            workspace_id=workspace_id,
+            embedding_provider=embedding_provider,
+            answer_provider=answer_provider,
+        ),
     )
-
-    sources = search_workspace(
-        session,
-        workspace_id,
-        search_request,
-        embedding_provider,
-    )
-    retrieved_count = len(sources)
-    best_score = max((source.score for source in sources), default=None)
-    sources = [
-    source
-    for source in sources
-    if source.score >= MINIMUM_ANSWER_SOURCE_SCORE
-    ]
-    if not sources:
-        logger.info(
-            "answer_insufficient_evidence",
-            workspace_id=str(workspace_id),
-            retrieved_count=retrieved_count,
-            best_score=best_score,
-            minimum_score=MINIMUM_ANSWER_SOURCE_SCORE,
-        )
-        return AnswerResponse(
-            answer=INSUFFICIENT_CONTEXT_MESSAGE,
-            citations=[],
-            insufficient_context=True,
-        )
+    return result["response"]
 
 
+def _generate_grounded_answer(
+    answer_request: AnswerRequest,
+    sources: list[SearchResult],
+    answer_provider: AnswerProvider,
+    retry_citations: bool = False,
+) -> AnswerResponse:
     prompt = build_grounded_answer_prompt(
         answer_request.query,
         sources,
     )
-
-    generated_answer = answer_provider.generate(
-        prompt,
-    )
+    if retry_citations:
+        allowed_ids = ", ".join(
+            f"S{index}" for index in range(1, len(sources) + 1)
+        )
+        prompt = (
+            "The previous answer used invalid citations. "
+            f"Use only these source IDs: {allowed_ids}.\n\n"
+            f"{prompt}"
+        )
+    generated_answer = answer_provider.generate(prompt)
 
     source_map = {
         f"S{index}": source
@@ -97,9 +139,7 @@ def answer_workspace(
         )
 
     if len(set(citation_ids)) != len(citation_ids):
-        raise InvalidGeneratedAnswer(
-            "citation IDs must be unique"
-        )
+        raise InvalidGeneratedAnswer("citation IDs must be unique")
 
     unknown_ids = [
         source_id
@@ -116,7 +156,6 @@ def answer_workspace(
 
     for source_id in citation_ids:
         source = source_map[source_id]
-
         citations.append(
             AnswerCitation(
                 source_id=source_id,
@@ -133,3 +172,73 @@ def answer_workspace(
         citations=citations,
         insufficient_context=False,
     )
+
+
+def _retrieve_node(
+    state: AnswerState,
+    runtime: Runtime[AnswerContext],
+) -> dict[str, list[SearchResult]]:
+    context = runtime.context
+    sources = _retrieve_answer_sources(
+        context.session,
+        context.workspace_id,
+        state["request"],
+        context.embedding_provider,
+    )
+    return {"sources": sources}
+
+
+def _route_after_retrieval(
+    state: AnswerState,
+) -> Literal["generate", "refuse"]:
+    return "generate" if state["sources"] else "refuse"
+
+
+def _generate_node(
+    state: AnswerState,
+    runtime: Runtime[AnswerContext],
+) -> dict[str, AnswerResponse | bool]:
+    is_retry = state.get("retry_citations", False)
+
+    try:
+        response = _generate_grounded_answer(
+            state["request"],
+            state["sources"],
+            runtime.context.answer_provider,
+            retry_citations=is_retry,
+        )
+    except InvalidGeneratedAnswer:
+        if is_retry:
+            raise
+        return {"retry_citations": True}
+
+    return {"response": response}
+
+
+def _route_after_generation(
+    state: AnswerState,
+) -> Literal["generate", "__end__"]:
+    return END if "response" in state else "generate"
+
+
+def _refuse_node(state: AnswerState) -> dict[str, AnswerResponse]:
+    return {
+        "response": AnswerResponse(
+            answer=INSUFFICIENT_CONTEXT_MESSAGE,
+            citations=[],
+            insufficient_context=True,
+        )
+    }
+
+
+builder = StateGraph(AnswerState, context_schema=AnswerContext)
+builder.add_node("retrieve", _retrieve_node)
+builder.add_node("generate", _generate_node)
+builder.add_node("refuse", _refuse_node)
+
+builder.add_edge(START, "retrieve")
+builder.add_conditional_edges("retrieve", _route_after_retrieval)
+builder.add_conditional_edges("generate", _route_after_generation)
+builder.add_edge("refuse", END)
+
+_answer_graph = builder.compile()
