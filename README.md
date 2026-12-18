@@ -22,6 +22,7 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Workspace-scoped semantic search with ranked similarity scores
 - Reusable embedding-provider interface with a cached runtime implementation
 - Grounded question answering with a local Qwen2.5 3B model
+- LangGraph answer orchestration with evidence-based routing and one retry for invalid citations
 - Schema-constrained generation through Outlines and Pydantic
 - Application-validated source identifiers and trusted citation metadata
 - Fixed insufficient-context responses that do not expose model-written refusals
@@ -50,7 +51,7 @@ flowchart LR
     Redis --> Worker[RQ worker]
     Worker --> Services[Document-processing service]
     FastAPI --> Search[Semantic-search service]
-    FastAPI --> Answer[Grounded-answer service]
+    FastAPI --> Answer[LangGraph answer workflow]
     Answer --> Search
     Answer --> Prompt[Grounded prompt builder]
     Prompt --> Qwen[Local Qwen via llama.cpp and Outlines]
@@ -89,16 +90,15 @@ For PDF uploads, FastAPI extracts and validates the text, creates a `pending` do
 
 ## Grounded answer generation
 
-The answer workflow keeps model output separate from trusted application data:
+LangGraph orchestrates the grounded-answer workflow behind `POST /workspaces/{workspace_id}/answer`. Each request carries its retrieved evidence through the graph. Conditional edges decide whether to generate an answer, return the fixed refusal, or retry generation.
 
 1. Validate the question and requested retrieval limit.
 2. Embed the question and retrieve workspace-scoped chunks with pgvector cosine distance.
-3. Assign temporary source labels such as `S1` and `S2` to the ranked chunks.
-4. Build a prompt that treats document text as untrusted evidence and requires answers to use only the supplied sources.
-5. Generate a schema-constrained `GeneratedAnswer` with a local quantized Qwen model.
-6. Reject missing, duplicate, or unknown source labels.
+3. Filter passages by the minimum evidence score. If no passage qualifies, return the fixed insufficient-context response without calling the model.
+4. Assign temporary labels such as `S1` and `S2` to the qualifying passages and build a prompt that treats document text as untrusted evidence.
+5. Generate a schema-constrained `GeneratedAnswer` with a local quantized Qwen model. If the model reports insufficient context, return the fixed refusal with an empty citation list.
+6. Check citation IDs for missing, duplicate, or unknown labels. On the first validation failure, retry with the same passages and an explicit list of allowed labels. If citation validation fails again, return `502 Bad Gateway`.
 7. Replace accepted labels with trusted chunk IDs, document IDs, content, and similarity scores from the retrieval results.
-8. Return a fixed insufficient-context response with no citations when the supplied evidence cannot support an answer.
 
 Outlines constrains the shape of the generated response; it does not establish factual correctness by itself. Grounding comes from retrieval, prompt rules, citation validation, and the refusal path. The current implementation reduces unsupported generation but does not claim to eliminate hallucinations.
 
@@ -299,6 +299,8 @@ Dockerfile       Shared API and worker container build
 ## Testing and CI
 
 The test suite uses isolated in-memory SQLite databases for fast application tests. Expensive embedding and answer models are replaced with deterministic providers or mocks during automated tests. PostgreSQL-specific integration coverage runs against PostgreSQL 17 with pgvector, applies the complete Alembic migration history, and verifies real vector ranking plus workspace isolation.
+
+Grounded-answer tests check that the graph skips generation when evidence is weak, retrieves passages once when retrying, and stops after two model calls if citations remain invalid.
 
 A manual end-to-end smoke test also verified real FastEmbed retrieval, local Qwen generation, valid citations, and refusal of an unsupported question. On the development RTX 3070 system, a repeated warm answer request completed in approximately one second; this is a single hardware-specific observation rather than a formal benchmark.
 
