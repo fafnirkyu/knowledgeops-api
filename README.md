@@ -34,6 +34,7 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Typed environment configuration with Pydantic Settings
 - Dockerized FastAPI, worker, Redis, and PostgreSQL development environment
 - Streamlit demo for PDF uploads, processing status, and cited answers
+- Local MCP tools for document search and grounded answers with citations
 - Automatic migrations during container startup
 - Structured JSON logs for HTTP requests, PDF jobs, and grounded-answer evidence decisions
 - Tests across schemas, models, repositories, services, and APIs
@@ -46,6 +47,8 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 ```mermaid
 flowchart LR
     Client[API client] --> FastAPI[FastAPI routers]
+    MCPClient[MCP client] --> MCPServer[KnowledgeOps MCP server]
+    MCPServer --> FastAPI
     FastAPI --> PDF[PDF text extraction]
     FastAPI --> Redis[(Redis queue)]
     Redis --> Worker[RQ worker]
@@ -221,6 +224,29 @@ The answer endpoint accepts the same request shape:
 
 Its response contains the generated answer, an `insufficient_context` flag, and citations whose database metadata is supplied by the application rather than the language model.
 
+## MCP integration
+
+The optional KnowledgeOps Model Context Protocol (MCP) server gives compatible clients access to two workspace-scoped tools. Both accept `workspace_id` (a UUID), `query`, and an optional `limit` (default `3`).
+
+| Tool | Returns |
+| --- | --- |
+| `search_documents` | Ranked passages with document and chunk IDs, source offsets, and similarity scores |
+| `ask_question` | A grounded answer with validated citations, or an `insufficient_context` response with no citations |
+
+The client launches [the MCP server](integrations/knowledgeops_mcp.py) as a local subprocess and exchanges MCP messages over standard input and output (stdio). The server forwards tool calls over HTTP to the running FastAPI service, reusing the same search and answer endpoints as the API and Streamlit demo.
+
+1. Start the [Docker stack](#quick-start-with-docker). Follow the [Streamlit demo](#streamlit-demo) through **Document ready** to seed a workspace with the Pine Harbor sample PDF.
+2. From the repository root, install the MCP dependencies in the Python environment that will launch the server.
+
+   ```powershell
+   python -m pip install -r requirements-mcp.txt
+   ```
+
+3. In your MCP client's local stdio server settings, set the command to the absolute path of that environment's Python executable and pass the absolute path to `integrations/knowledgeops_mcp.py` as its sole argument. The server defaults to `http://127.0.0.1:8000`. Set `KNOWLEDGEOPS_API_URL` in the server process environment if FastAPI is running at a different address.
+4. Confirm the client lists both tools. Call `ask_question` with the workspace UUID, `query` set to `How long does a Pine Harbor password reset link last?`, and `limit` set to `1`. Expect **30 minutes** and a citation to the sample PDF. Call `search_documents` with the same arguments to see the ranked passage directly.
+
+Keep the server and API in a trusted local environment. The API scopes queries to the supplied workspace UUID and currently has no workspace authentication.
+
 ## Observability
 
 The Docker API and worker emit structured JSON logs using structlog. View recent records with:
@@ -290,6 +316,7 @@ alembic/         Versioned PostgreSQL migrations
 tests/           Schema, model, repository, service, and API tests
 evals/           Bilingual datasets, retrieval metrics, and baseline runner
 examples/        Postman smoke-test collection and sample PDF
+integrations/    Local MCP server for workspace search and cited answers
 ui/              Streamlit demo and its container build
 .github/         GitHub Actions CI workflow
 compose.yaml     Local UI, API, worker, Redis, and PostgreSQL orchestration
