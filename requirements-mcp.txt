@@ -1,2 +1,4 @@
 mcp==2.3.0
 httpx
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
