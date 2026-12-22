@@ -37,6 +37,7 @@ Both retrieval and answer generation run locally by default. FastEmbed provides 
 - Local MCP tools for document search and grounded answers with citations
 - Automatic migrations during container startup
 - Structured JSON logs for HTTP requests, PDF jobs, and grounded-answer evidence decisions
+- Opt-in OpenTelemetry tracing from MCP tool calls through FastAPI and the answer workflow
 - Tests across schemas, models, repositories, services, and APIs
 - Bilingual retrieval evaluation dataset with transparent ranking metrics
 - RAGAS cross-checks for ID-based precision and recall
@@ -261,6 +262,34 @@ To smoke-test worker logging, upload a small text-based PDF through Swagger or P
 
 When retrieval returns no qualifying evidence, `answer_insufficient_evidence` records the workspace ID, number of retrieved results, best similarity score (or `null` for an empty result), and minimum score. The answer endpoint returns its insufficient-context response before invoking the model.
 
+### Local tracing with OpenTelemetry and Jaeger
+
+Tracing is opt-in. Set `KNOWLEDGEOPS_TRACING_ENABLED=1` in the process environment before starting the API or MCP server. Spans print to the console by default. The MCP server writes console spans to stderr because stdout carries MCP messages. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to send finished spans in batches to an OTLP/HTTP receiver.
+
+From the repository root, start a local Jaeger container and PostgreSQL. Use the Python environment and `.env` from [local development](#local-development-without-the-api-container).
+
+```powershell
+docker run -d --rm --name knowledgeops-jaeger -p 127.0.0.1:16686:16686 -p 127.0.0.1:4318:4318 cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+docker compose up -d db
+python -m pip install -r requirements.txt
+alembic upgrade head
+$env:KNOWLEDGEOPS_TRACING_ENABLED = "1"
+$env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:4318/v1/traces"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+Use a workspace with the [Pine Harbor sample PDF](examples/pine-harbor-support-guide.pdf) in the `ready` state. In Postman, point the smoke-test collection's `base_url` to `http://127.0.0.1:8001`. Send **Ask Grounded Question** with the Pine Harbor password reset question, then with an unrelated question such as **What is the capital of Australia?**. Open [Jaeger](http://127.0.0.1:16686) and filter by service `knowledgeops-api` and operation `POST /workspaces/{workspace_id}/answer`.
+
+- The supported question should show `answer.retrieve` and `answer.generate` under the HTTP span.
+- A request with no qualifying evidence should show `answer.retrieve` with a qualifying source count of zero and skip generation.
+- If the graph retries invalid citations, each generation attempt gets its own span. Generation spans record the attempt number, outcome, and citation count when available.
+
+To trace both processes, install `requirements-mcp.txt` in the MCP client's Python environment. Configure the client to launch that Python executable with `-m integrations.knowledgeops_mcp` from the repository root. Pass the tracing flag and OTLP endpoint from the example above in the MCP subprocess environment, along with `KNOWLEDGEOPS_API_URL=http://127.0.0.1:8001`.
+
+Call either MCP tool from the client. In Jaeger, select service `knowledgeops-mcp` and operation `tools/call ask_question` or `tools/call search_documents`. Open the matching trace and look for the `knowledgeops-api` HTTP span beneath `mcp.ask_question` or `mcp.search_documents`. The MCP server passes the active trace context in the outgoing HTTP headers.
+
+Stop the local API with `Ctrl+C`. Stop the Jaeger container with `docker stop knowledgeops-jaeger`.
+
 ## Local development without the API container
 
 Create and activate a Python 3.10 virtual environment, then install dependencies:
@@ -303,7 +332,7 @@ python -m pytest -q
 
 ```text
 app/
-  core/          Environment and logging configuration
+  core/          Environment, logging, and tracing configuration
   db/            SQLAlchemy engine, session, and dependencies
   jobs/          Redis queue, worker startup, and background jobs
   middleware/    HTTP request logging and request IDs

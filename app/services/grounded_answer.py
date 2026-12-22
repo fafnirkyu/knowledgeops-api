@@ -14,6 +14,7 @@ from app.services.answer_prompt import build_grounded_answer_prompt
 from app.services.answer_provider import AnswerProvider
 from app.services.embedding_provider import EmbeddingProvider
 from app.services.semantic_search import search_workspace
+from opentelemetry import trace
 
 INSUFFICIENT_CONTEXT_MESSAGE = (
     "The provided documents do not contain enough "
@@ -22,6 +23,7 @@ INSUFFICIENT_CONTEXT_MESSAGE = (
 MINIMUM_ANSWER_SOURCE_SCORE = 0.30
 
 logger = structlog.get_logger(__name__)
+tracer = trace.get_tracer(__name__)
 
 
 class InvalidGeneratedAnswer(ValueError):
@@ -179,12 +181,16 @@ def _retrieve_node(
     runtime: Runtime[AnswerContext],
 ) -> dict[str, list[SearchResult]]:
     context = runtime.context
-    sources = _retrieve_answer_sources(
-        context.session,
-        context.workspace_id,
-        state["request"],
-        context.embedding_provider,
-    )
+
+    with tracer.start_as_current_span("answer.retrieve") as span:
+        sources = _retrieve_answer_sources(
+            context.session,
+            context.workspace_id,
+            state["request"],
+            context.embedding_provider,
+        )
+        span.set_attribute("answer.qualifying_source_count", len(sources))
+
     return {"sources": sources}
 
 
@@ -200,19 +206,32 @@ def _generate_node(
 ) -> dict[str, AnswerResponse | bool]:
     is_retry = state.get("retry_citations", False)
 
-    try:
-        response = _generate_grounded_answer(
-            state["request"],
-            state["sources"],
-            runtime.context.answer_provider,
-            retry_citations=is_retry,
-        )
-    except InvalidGeneratedAnswer:
-        if is_retry:
-            raise
-        return {"retry_citations": True}
+    with tracer.start_as_current_span(
+        "answer.generate",
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        span.set_attribute("answer.generation_attempt", 2 if is_retry else 1)
 
-    return {"response": response}
+        try:
+            response = _generate_grounded_answer(
+                state["request"],
+                state["sources"],
+                runtime.context.answer_provider,
+                retry_citations=is_retry,
+            )
+        except InvalidGeneratedAnswer:
+            span.set_attribute("answer.outcome", "invalid_citations")
+            if is_retry:
+                raise
+            return {"retry_citations": True}
+
+        span.set_attribute(
+            "answer.outcome",
+            "insufficient_context" if response.insufficient_context else "answered",
+        )
+        span.set_attribute("answer.citation_count", len(response.citations))
+        return {"response": response}
 
 
 def _route_after_generation(
